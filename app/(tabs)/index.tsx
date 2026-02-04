@@ -1,98 +1,174 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
+import React, { useState, useEffect, useRef } from "react";
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  NativeModules,
+  ActivityIndicator,
+} from "react-native";
+import {
+  Canvas,
+  Path,
+  useTouchHandler,
+  Skia,
+} from "@shopify/react-native-skia";
 
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+// Access our Java Module
+const { InkRecognition } = NativeModules;
 
-export default function HomeScreen() {
+export default function App() {
+  const [paths, setPaths] = useState([]);
+  const [currentStrokes, setCurrentStrokes] = useState([]);
+  const [recognizedText, setRecognizedText] = useState("Write here...");
+  const [language, setLanguage] = useState("en-US"); // Default English
+  const [loading, setLoading] = useState(false);
+
+  const timerRef = useRef(null);
+
+  // 1. Download AI Models on Startup
+  useEffect(() => {
+    const downloadModels = async () => {
+      if (!InkRecognition) {
+        console.error("Native Module not found! Rebuild the app.");
+        return;
+      }
+      try {
+        setLoading(true);
+        console.log("Downloading Models...");
+        await InkRecognition.downloadModel("en-US"); // English
+        await InkRecognition.downloadModel("si"); // Sinhala
+        setLoading(false);
+        console.log("Models Ready!");
+      } catch (e) {
+        console.error("Download Failed:", e);
+        setLoading(false);
+      }
+    };
+    downloadModels();
+  }, []);
+
+  // 2. Touch Handler (Drawing + Timer Logic)
+  const touchHandler = useTouchHandler({
+    onStart: ({ x, y }) => {
+      // User started writing -> STOP the auto-convert timer
+      if (timerRef.current) clearTimeout(timerRef.current);
+
+      const newPath = Skia.Path.Make();
+      newPath.moveTo(x, y);
+      setPaths((old) => [...old, { path: newPath, color: "black" }]);
+      setCurrentStrokes((old) => [...old, [{ x, y, t: Date.now() }]]);
+    },
+    onActive: ({ x, y }) => {
+      const currentPath = paths[paths.length - 1];
+      currentPath?.path.lineTo(x, y);
+      const currentStroke = currentStrokes[currentStrokes.length - 1];
+      currentStroke?.push({ x, y, t: Date.now() });
+    },
+    onEnd: () => {
+      // User lifted pen -> START the timer
+      // If they don't touch again in 800ms, we convert.
+      timerRef.current = setTimeout(autoConvert, 800);
+    },
+  });
+
+  // 3. The Recognition Function
+  const autoConvert = async () => {
+    if (!InkRecognition || currentStrokes.length === 0) return;
+    try {
+      const text = await InkRecognition.recognize(language, currentStrokes);
+      if (text) {
+        setRecognizedText(text); // Update text
+        setPaths([]); // Clear ink
+        setCurrentStrokes([]); // Clear data
+      }
+    } catch (e) {
+      console.error("Recognition Error:", e);
+    }
+  };
+
   return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+    <View style={styles.container}>
+      {/* Header */}
+      <View style={styles.header}>
+        <Text style={styles.title}>
+          AI Board ({language === "si" ? "Sinhala" : "English"})
+        </Text>
+        <View style={styles.langContainer}>
+          <TouchableOpacity
+            onPress={() => setLanguage("en-US")}
+            style={[styles.btn, language === "en-US" && styles.active]}
+          >
+            <Text style={styles.btnTxt}>English</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => setLanguage("si")}
+            style={[styles.btn, language === "si" && styles.active]}
+          >
+            <Text style={styles.btnTxt}>Sinhala</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
+      {/* Result Display */}
+      <View style={styles.resultBox}>
+        {loading ? (
+          <ActivityIndicator color="blue" />
+        ) : (
+          <Text style={styles.resultText}>{recognizedText}</Text>
+        )}
+      </View>
+
+      {/* Canvas */}
+      <View style={styles.canvasContainer}>
+        <Canvas style={{ flex: 1 }} onTouch={touchHandler}>
+          {paths.map((p, i) => (
+            <Path
+              key={i}
+              path={p.path}
+              color={p.color}
+              style="stroke"
+              strokeWidth={4}
+            />
+          ))}
+        </Canvas>
+        <Text style={styles.hint}>Write & wait 1 second...</Text>
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  container: { flex: 1, backgroundColor: "#F0F0F0", paddingTop: 40 },
+  header: { alignItems: "center", marginBottom: 10 },
+  title: { fontSize: 20, fontWeight: "bold", color: "#333" },
+  langContainer: { flexDirection: "row", marginTop: 10, gap: 15 },
+  btn: {
+    paddingVertical: 8,
+    paddingHorizontal: 20,
+    backgroundColor: "#ddd",
+    borderRadius: 20,
   },
-  stepContainer: {
-    gap: 8,
-    marginBottom: 8,
+  active: { backgroundColor: "#2196F3" },
+  btnTxt: { color: "white", fontWeight: "bold" },
+  resultBox: {
+    backgroundColor: "white",
+    marginHorizontal: 15,
+    padding: 15,
+    borderRadius: 10,
+    alignItems: "center",
+    minHeight: 60,
+    elevation: 2,
   },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
+  resultText: { fontSize: 32, fontWeight: "bold", color: "black" },
+  canvasContainer: {
+    flex: 1,
+    margin: 15,
+    backgroundColor: "white",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#ccc",
+    overflow: "hidden",
   },
+  hint: { position: "absolute", bottom: 10, right: 10, color: "#aaa" },
 });
